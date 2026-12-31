@@ -53,11 +53,16 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Game100App() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("game100_signals", android.content.Context.MODE_PRIVATE) }
     var tab by remember { mutableStateOf("GAME") }
-    var running by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(15) }
-    var minScore by remember { mutableIntStateOf(60) }
-    var enabled by remember { mutableStateOf(mapOf("XAUUSD" to true, "GBPUSD" to true, "EURUSD" to true)) }
+    var running by remember { mutableStateOf(prefs.getBoolean("scanner_running", false)) }
+    var refresh by remember { mutableIntStateOf(prefs.getInt("refresh_seconds", 15)) }
+    var minScore by remember { mutableIntStateOf(prefs.getInt("min_score", 60)) }
+    var enabled by remember { mutableStateOf(mapOf(
+        "XAUUSD" to prefs.getBoolean("enabled_XAUUSD", true),
+        "GBPUSD" to prefs.getBoolean("enabled_GBPUSD", true),
+        "EURUSD" to prefs.getBoolean("enabled_EURUSD", true)
+    )) }
     var reports by remember { mutableStateOf(mapOf("XAUUSD" to "WAITING", "GBPUSD" to "WAITING", "EURUSD" to "WAITING")) }
     var signalRecords by remember { mutableStateOf(emptyList<SignalEntity>()) }
     val scope = rememberCoroutineScope()
@@ -65,9 +70,25 @@ private fun Game100App() {
         while (true) {
             val prefs = context.getSharedPreferences("game100_signals", android.content.Context.MODE_PRIVATE)
             reports = reports.mapValues { (pair, _) -> prefs.getString("status_$pair", "WAITING") ?: "WAITING" }
+            running = prefs.getBoolean("scanner_running", false)
             val records = withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().all() }
             signalRecords = records
             delay(if (running) 2000 else 5000)
+        }
+    }
+
+    LaunchedEffect(refresh, minScore, enabled) {
+        prefs.edit().putInt("refresh_seconds", refresh).putInt("min_score", minScore)
+            .putBoolean("enabled_XAUUSD", enabled["XAUUSD"] == true)
+            .putBoolean("enabled_GBPUSD", enabled["GBPUSD"] == true)
+            .putBoolean("enabled_EURUSD", enabled["EURUSD"] == true).apply()
+        if (running) {
+            val update = Intent(context, GameScanService::class.java).apply {
+                putExtra(GameScanService.EXTRA_REFRESH_SECONDS, refresh)
+                putExtra(GameScanService.EXTRA_MIN_SCORE, minScore)
+                putStringArrayListExtra(GameScanService.EXTRA_ENABLED_PAIRS, ArrayList(enabled.filterValues { it }.keys))
+            }
+            ContextCompat.startForegroundService(context, update)
         }
     }
 
@@ -90,6 +111,7 @@ private fun Game100App() {
                     "GAME" -> {
                         Button(onClick = {
                             running = !running
+                            prefs.edit().putBoolean("scanner_running", running).apply()
                             val intent = Intent(context, GameScanService::class.java)
                             if (running) {
                                 intent.putExtra(GameScanService.EXTRA_REFRESH_SECONDS, refresh)
@@ -155,6 +177,7 @@ private fun Game100App() {
                     }
                     else -> {
                         Text("PAIR MONITORING", color = Gold, fontWeight = FontWeight.Bold)
+                        Text("Each pair can be switched independently. Changes are saved automatically.", color = White, fontSize = 11.sp)
                         listOf("XAUUSD", "GBPUSD", "EURUSD").forEach { pair ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(pair, color = White, modifier = Modifier.weight(1f))
@@ -166,7 +189,8 @@ private fun Game100App() {
                         Row { listOf(10, 15, 30).forEach { v -> FilterChip(selected = refresh == v, onClick = { refresh = v }, label = { Text("${v}s") }) } }
                         Text("Minimum signal score: $minScore", color = White)
                         Slider(value = minScore.toFloat(), onValueChange = { minScore = it.toInt() }, valueRange = 40f..90f, steps = 9)
-                        Text("London / New York session filter: OFF", color = White)
+                        Text("Signal limit: 10 per Nairobi day · 15-minute cooldown per pair", color = White, fontSize = 12.sp)
+                        Text("Settings are saved on this device. Restart the scanner to apply changed pairs and refresh rate.", color = White, fontSize = 11.sp)
                         Text("Trading is manual on MT5. GAME100 never places orders.", color = Gold, fontSize = 12.sp)
                     }
                 }
