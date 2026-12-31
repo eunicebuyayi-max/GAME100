@@ -175,6 +175,7 @@ class GameScanService : Service() {
                 }
             }
 
+            var m15Status = PairStatus.IN_RANGE
             if (activeWatch == null) {
                 val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
                 val now = System.currentTimeMillis()
@@ -185,6 +186,7 @@ class GameScanService : Service() {
                 val key = "$pair:${base.openTime}"
                 rangeKeys[pair] = key
                 val sweepResult = StrategyEngine.detectM15Sweep(sweep, newRange, System.currentTimeMillis())
+                m15Status = sweepResult.status
                 if (sweepResult.watch != null) {
                     val sweepKey = "$key:${sweep.openTime}"
                     val pairPrefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -270,7 +272,7 @@ class GameScanService : Service() {
             val status = when (activeWatch?.direction) {
                 Direction.SELL -> "SWEEP HIGH SELL WATCH"
                 Direction.BUY -> "SWEEP LOW BUY WATCH"
-                else -> "IN RANGE"
+                else -> if (m15Status == PairStatus.RANGE_BROKEN) "RANGE BROKEN" else "IN RANGE"
             }
             "$pair $status · ${"%.5f".format(price)}" + (tradeStatus?.let { " · $it" } ?: "")
         } catch (_: Exception) { "$pair DATA OFFLINE" }
