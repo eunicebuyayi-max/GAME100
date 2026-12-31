@@ -139,6 +139,12 @@ class GameScanService : Service() {
             val m15 = candles(pair, "15m", 100)
             val m1 = candles(pair, "1m", 100)
             val closed15 = m15.filterNot { it.isOpen }
+            val closed1 = m1.filterNot { it.isOpen }
+            val nowMs = System.currentTimeMillis()
+            if (closed1.isEmpty() || closed15.isEmpty() ||
+                parseTime(closed1.last().openTime) <= 0L || parseTime(closed15.last().openTime) <= 0L ||
+                nowMs - parseTime(closed1.last().openTime) > 3 * 60_000L ||
+                nowMs - parseTime(closed15.last().openTime) > 30 * 60_000L) return@withContext "$pair CANDLES STALE"
             if (closed15.size < 16) return@withContext "$pair WAITING RANGE"
             val atr = StrategyEngine.atr(closed15) ?: return@withContext "$pair WAITING ATR"
             val base = closed15[closed15.lastIndex - 1]
