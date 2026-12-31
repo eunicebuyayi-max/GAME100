@@ -1,6 +1,8 @@
 package com.game100.app
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -13,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.sp\nimport androidx.compose.ui.platform.LocalContext
 
 private val Black = Color(0xFF000000)
 private val Gold = Color(0xFFFFD700)
@@ -47,7 +49,7 @@ private fun Game100App() {
                 Spacer(Modifier.height(20.dp))
                 when (tab) {
                     "GAME" -> {
-                        Button(onClick = { running = !running }, modifier = Modifier.fillMaxWidth(),
+                        Button(onClick = {\n                                running = !running\n                                val intent = Intent(LocalContext.current, com.game100.app.scan.GameScanService::class.java)\n                                if (running) ContextCompat.startForegroundService(LocalContext.current, intent)\n                                else LocalContext.current.stopService(intent)\n                            }, modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = if (running) Red else Gold),
                             shape = RoundedCornerShape(12.dp)) {
                             Text(if (running) "STOP GAME100" else "START GAME100", color = Black, fontWeight = FontWeight.Bold)
