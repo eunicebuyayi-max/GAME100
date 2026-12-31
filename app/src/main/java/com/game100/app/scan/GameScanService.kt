@@ -48,27 +48,78 @@ class GameScanService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         if (intent?.action == ACTION_STOP) {
+            prefs.edit().putBoolean("scanner_running", false).apply()
             scope.coroutineContext.cancelChildren()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        refreshSeconds = (intent?.getIntExtra(EXTRA_REFRESH_SECONDS, 15) ?: 15).coerceIn(10, 30).toLong()
-        minScore = (intent?.getIntExtra(EXTRA_MIN_SCORE, 60) ?: 60).coerceIn(40, 90)
-        enabledPairs = intent?.getStringArrayListExtra(EXTRA_ENABLED_PAIRS)?.toSet()?.intersect(pairs.toSet()) ?: pairs.toSet()
+        refreshSeconds = (intent?.getIntExtra(EXTRA_REFRESH_SECONDS, prefs.getInt("refresh_seconds", 15)) ?: 15).coerceIn(10, 30).toLong()
+        minScore = (intent?.getIntExtra(EXTRA_MIN_SCORE, prefs.getInt("min_score", 60)) ?: 60).coerceIn(40, 90)
+        enabledPairs = intent?.getStringArrayListExtra(EXTRA_ENABLED_PAIRS)?.toSet()?.intersect(pairs.toSet())
+            ?: pairs.filter { prefs.getBoolean("enabled_$it", true) }.toSet()
+        prefs.edit().putBoolean("scanner_running", true).putInt("refresh_seconds", refreshSeconds.toInt())
+            .putInt("min_score", minScore).apply()
+        pairs.forEach { prefs.edit().putBoolean("enabled_$it", it in enabledPairs).apply() }
+        restoreWatchState()
         if (scope.isActive && scanJob?.isActive != true) scanJob = scope.launch { scanLoop() }
         return START_STICKY
     }
 
     private var scanJob: Job? = null
     private suspend fun scanLoop() {
+        val power = getSystemService(PowerManager::class.java)
+        val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GAME100:MarketScan")
         while (currentCoroutineContext().isActive) {
-            val results = coroutineScope { pairs.map { pair -> async(Dispatchers.IO) { if (pair in enabledPairs) scanPair(pair) else "$pair DISABLED" } }.awaitAll() }
-            results.forEach { report -> val pair = pairs.firstOrNull { report.startsWith(it) } ?: return@forEach; getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("status_$pair", report).apply() }
-            lastStatus = results.joinToString(" · ")
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(lastStatus))
+            try {
+                wakeLock.acquire(25_000L)
+                val results = coroutineScope { pairs.map { pair -> async(Dispatchers.IO) { if (pair in enabledPairs) scanPair(pair) else "$pair DISABLED" } }.awaitAll() }
+                results.forEach { report -> val pair = pairs.firstOrNull { report.startsWith(it) } ?: return@forEach; getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("status_$pair", report).apply() }
+                lastStatus = results.joinToString(" · ")
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(lastStatus))
+            } finally {
+                if (wakeLock.isHeld) wakeLock.release()
+            }
             delay(refreshSeconds * 1000)
+        }
+    }
+
+    private fun persistWatchState(pair: String) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val watch = watches[pair]
+        if (watch == null) {
+            prefs.edit().remove("watch_$pair").apply()
+            return
+        }
+        val data = JSONObject().put("direction", watch.direction.name)
+            .put("top", watch.range.top).put("bottom", watch.range.bottom)
+            .put("middle", watch.range.middle).put("atr", watch.range.atr)
+            .put("sweepExtreme", watch.sweepExtreme).put("expiresAt", watch.expiresAtMs)
+            .put("closeAt", watchCloseTimes[pair] ?: 0L).put("key", watchKeys[pair] ?: "")
+        prefs.edit().putString("watch_$pair", data.toString()).apply()
+    }
+
+    private fun restoreWatchState() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        pairs.forEach { pair ->
+            if (watches.containsKey(pair)) return@forEach
+            val raw = prefs.getString("watch_$pair", null) ?: return@forEach
+            try {
+                val data = JSONObject(raw)
+                val range = RangeBox(data.getDouble("top"), data.getDouble("bottom"),
+                    data.getDouble("middle"), data.getDouble("atr"))
+                val watch = StrategyEngine.Watch(Direction.valueOf(data.getString("direction")),
+                    range, data.getDouble("sweepExtreme"), data.getLong("expiresAt"))
+                if (System.currentTimeMillis() < watch.expiresAtMs) {
+                    watches[pair] = watch
+                    watchCloseTimes[pair] = data.optLong("closeAt")
+                    watchKeys[pair] = data.optString("key")
+                } else prefs.edit().remove("watch_$pair").apply()
+            } catch (_: Exception) {
+                prefs.edit().remove("watch_$pair").apply()
+            }
         }
     }
 
@@ -102,6 +153,7 @@ class GameScanService : Service() {
                     watches.remove(pair)
                     watchCloseTimes.remove(pair)
                     watchKeys.remove(pair)
+                    persistWatchState(pair)
                     activeWatch = null
                 }
             }
@@ -123,6 +175,7 @@ class GameScanService : Service() {
                         watches[pair] = sweepResult.watch
                         watchCloseTimes[pair] = parseTime(sweep.openTime) + 15 * 60_000L
                         watchKeys[pair] = sweepKey
+                        persistWatchState(pair)
                         activeWatch = sweepResult.watch
                     }
                 }
@@ -153,6 +206,7 @@ class GameScanService : Service() {
                         watches.remove(pair)
                         watchCloseTimes.remove(pair)
                         watchKeys.remove(pair)
+                        persistWatchState(pair)
                         val message = "${signal.pair} ${signal.direction} | Entry ${signal.entry} | SL ${signal.stopLoss} | TP1 ${signal.takeProfit1} | TP2 ${signal.takeProfit2} | Score ${signal.score}"
                         getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 2000, signalNotification(message))
                         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -173,6 +227,7 @@ class GameScanService : Service() {
                         watches.remove(pair)
                         watchCloseTimes.remove(pair)
                         watchKeys.remove(pair)
+                        persistWatchState(pair)
                         activeWatch = null
                     }
                 }
