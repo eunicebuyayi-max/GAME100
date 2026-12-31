@@ -28,9 +28,11 @@ Candles are returned newest-first and include `openTime` and `isOpen`; GAME100 s
 
 ## Android behaviour
 - User-started foreground scanner, 10/15/30-second refresh options (default 15s).
+- Pair enable/disable, minimum score, and optional London/New York local 08:00–17:00 session filter (off by default); settings are saved on device.
+- Active M15 sweep watches survive service restarts; stale quotes and stale candles are rejected.
 - STOP action in the persistent notification.
 - Android notification permission requested on first launch.
-- Signal history is stored in a local Room database.
+- Signal history is stored in a local Room database, with delete, manual WIN/LOSS/SKIP outcome labels after TP2/SL, and CSV sharing.
 - Signal notifications are high priority; TP1/TP2/SL are monitored against the latest quote.
 - Manual MT5 only; the app never places trades.
 
@@ -45,4 +47,4 @@ gradle assembleDebug
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Verification status
-The repository is still under active development. Automated builds and strategy tests must pass before an APK is declared ready for testing. The current implementation is an early functional integration; settings, history management, and full end-to-end runtime validation are still being completed.
+The Android CI workflow runs unit tests and assembles a debug APK artifact. Strategy unit tests cover high/low sweeps, M1 confirmation, breakout cancellation, midpoint cancellation, expiry, duplicate blocking, ATR range filtering, and minimum TP1 risk distance. A successful CI build verifies compilation and unit tests only; a real Android device test is still required to verify live feed behaviour, notifications, and background execution.
