@@ -42,11 +42,11 @@ object StrategyEngine {
         bufferAtr: Double = 0.15, minScore: Int = 60, signalAlreadyUsed: Boolean = false): Evaluation {
         if (candle.isOpen) return Evaluation(watch, null, PairStatus.M1_ENTRY_FORMING, "Forming M1 candle ignored")
         if (nowMs > watch.expiresAtMs) return Evaluation(null, null, PairStatus.IN_RANGE, "Sweep watch expired")
+        if (candle.close > watch.range.top || candle.close < watch.range.bottom)
+            return Evaluation(null, null, PairStatus.RANGE_BROKEN, "M1 closed outside range")
         if ((watch.direction == Direction.SELL && candle.close <= watch.range.middle) ||
             (watch.direction == Direction.BUY && candle.close >= watch.range.middle))
             return Evaluation(null, null, PairStatus.IN_RANGE, "Midpoint reached before entry")
-        if (candle.close > watch.range.top || candle.close < watch.range.bottom)
-            return Evaluation(null, null, PairStatus.RANGE_BROKEN, "M1 closed outside range")
         if (signalAlreadyUsed) return Evaluation(null, null, PairStatus.IN_RANGE, "One signal per range limit")
         val rejected = when (watch.direction) {
             Direction.SELL -> candle.high > watch.range.top && candle.close < watch.range.top
