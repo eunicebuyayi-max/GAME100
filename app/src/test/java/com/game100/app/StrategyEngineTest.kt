@@ -48,6 +48,20 @@ class StrategyEngineTest {
         val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",96.0,101.0,94.9,94.9), w, 2000, 85)
         assertNull(r.signal)
     }
+    @Test fun duplicateSignalForSameRangeIsBlocked() {
+        val w = StrategyEngine.Watch(Direction.SELL, range, 102.0, 100000)
+        val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",99.0,101.0,97.0,98.0), w, 2000, 90, signalAlreadyUsed = true)
+        assertNull(r.signal)
+    }
+    @Test fun tinyRangeIsFilteredByAtr() {
+        val r = StrategyEngine.buildRange(listOf(Candle("t",90.0,90.5,90.0,90.2)), atr = 2.0)
+        assertNull(r)
+    }
+    @Test fun insufficientTp1DistanceRejectsSignal() {
+        val w = StrategyEngine.Watch(Direction.SELL, range, 102.0, 100000)
+        val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",99.0,101.0,94.8,95.1), w, 2000, 90)
+        assertNull(r.signal)
+    }
     @Test fun expiredWatchDoesNotSignal() {
         val w = StrategyEngine.Watch(Direction.BUY, range, 88.0, 1000)
         val r = StrategyEngine.detectM1Entry("EURUSD", Candle("t",92.0,93.0,88.0,92.0), w, 2000, 90)
