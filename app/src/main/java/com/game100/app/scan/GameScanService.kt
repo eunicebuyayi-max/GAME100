@@ -210,27 +210,7 @@ class GameScanService : Service() {
                     val result = StrategyEngine.detectM1Entry(pair, entryCandle, refinedWatch, System.currentTimeMillis(), score, minScore = minScore)
                     if (result.signal != null) {
                         val signal = result.signal
-                        SignalDatabase.get(this@GameScanService).signalDao().insert(
-                            SignalEntity(pair = signal.pair, direction = signal.direction.name, entry = signal.entry,
-                                stopLoss = signal.stopLoss, takeProfit1 = signal.takeProfit1, takeProfit2 = signal.takeProfit2,
-                                rangeTop = signal.range.top, rangeBottom = signal.range.bottom, rangeMiddle = signal.range.middle,
-                                sweepWick = signal.sweepWick, score = signal.score, createdAtEpochMs = signal.createdAtEpochMs)
-                        )
-                        val unique = watchKeys[pair] ?: "$pair:${sweep.openTime}"
-                        usedRanges.add(unique)
-                        watches.remove(pair)
-                        watchCloseTimes.remove(pair)
-                        watchKeys.remove(pair)
-                        persistWatchState(pair)
-                        val message = "${signal.pair} ${signal.direction} | Entry ${signal.entry} | SL ${signal.stopLoss} | TP1 ${signal.takeProfit1} | TP2 ${signal.takeProfit2} | Score ${signal.score}"
-                        getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 2000, signalNotification(message))
                         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-                        val old = org.json.JSONArray(prefs.getString("history", "[]") ?: "[]")
-                        old.put(message)
-                        val active = org.json.JSONArray(prefs.getString("active_signals", "[]") ?: "[]")
-                        active.put(org.json.JSONObject().put("pair", signal.pair).put("direction", signal.direction.name)
-                            .put("entry", signal.entry).put("sl", signal.stopLoss).put("tp1", signal.takeProfit1)
-                            .put("tp2", signal.takeProfit2).put("status", "ACTIVE").put("score", signal.score).put("createdAt", signal.createdAtEpochMs))
                         val day = LocalDate.now(ZoneId.of("Africa/Nairobi")).toString()
                         val countKey = "count_$day"
                         val dailySlotReserved = synchronized(signalLimitLock) {
@@ -240,17 +220,37 @@ class GameScanService : Service() {
                                 true
                             }
                         }
-                        if (!dailySlotReserved) {
-                            SignalDatabase.get(this@GameScanService).signalDao().delete(
-                                SignalDatabase.get(this@GameScanService).signalDao().all().firstOrNull {
-                                    it.pair == pair && it.createdAtEpochMs == signal.createdAtEpochMs
-                                }?.id ?: -1L
+                        if (!dailySlotReserved) return@withContext "$pair DAILY LIMIT"
+                        try {
+                            SignalDatabase.get(this@GameScanService).signalDao().insert(
+                                SignalEntity(pair = signal.pair, direction = signal.direction.name, entry = signal.entry,
+                                    stopLoss = signal.stopLoss, takeProfit1 = signal.takeProfit1, takeProfit2 = signal.takeProfit2,
+                                    rangeTop = signal.range.top, rangeBottom = signal.range.bottom, rangeMiddle = signal.range.middle,
+                                    sweepWick = signal.sweepWick, score = signal.score, createdAtEpochMs = signal.createdAtEpochMs)
                             )
-                            return@withContext "$pair DAILY LIMIT"
+                        } catch (error: Exception) {
+                            synchronized(signalLimitLock) {
+                                prefs.edit().putInt(countKey, (prefs.getInt(countKey, 1) - 1).coerceAtLeast(0)).apply()
+                            }
+                            throw error
                         }
+                        val unique = watchKeys[pair] ?: "$pair:${sweep.openTime}"
+                        usedRanges.add(unique)
+                        watches.remove(pair)
+                        watchCloseTimes.remove(pair)
+                        watchKeys.remove(pair)
+                        persistWatchState(pair)
+                        val message = "${signal.pair} ${signal.direction} | Entry ${signal.entry} | SL ${signal.stopLoss} | TP1 ${signal.takeProfit1} | TP2 ${signal.takeProfit2} | Score ${signal.score}"
+                        val old = org.json.JSONArray(prefs.getString("history", "[]") ?: "[]")
+                        old.put(message)
+                        val active = org.json.JSONArray(prefs.getString("active_signals", "[]") ?: "[]")
+                        active.put(org.json.JSONObject().put("pair", signal.pair).put("direction", signal.direction.name)
+                            .put("entry", signal.entry).put("sl", signal.stopLoss).put("tp1", signal.takeProfit1)
+                            .put("tp2", signal.takeProfit2).put("status", "ACTIVE").put("score", signal.score).put("createdAt", signal.createdAtEpochMs))
                         prefs.edit().putString("last_$pair", message).putString("history", old.toString())
                             .putString("active_signals", active.toString()).putString("used_$pair", unique)
                             .putLong("last_signal_$pair", System.currentTimeMillis()).apply()
+                        getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 2000, signalNotification(message))
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
                     if (result.watch == null) {
