@@ -28,6 +28,8 @@ class GameScanService : Service() {
     private val pairs = listOf("XAUUSD", "GBPUSD", "EURUSD")
     private val watches = mutableMapOf<String, StrategyEngine.Watch>()
     private val rangeKeys = mutableMapOf<String, String>()
+    private val watchCloseTimes = mutableMapOf<String, Long>()
+    private val watchKeys = mutableMapOf<String, String>()
     private val usedRanges = mutableSetOf<String>()
     private var refreshSeconds = 15L
     private var minScore = 60
@@ -75,41 +77,56 @@ class GameScanService : Service() {
             val m1 = candles(pair, "1m", 100)
             val closed15 = m15.filterNot { it.isOpen }
             if (closed15.size < 16) return@withContext "$pair WAITING RANGE"
-            val atr = StrategyEngine.atr(closed15.map { it.copy(isOpen = false) }) ?: return@withContext "$pair WAITING ATR"
+            val atr = StrategyEngine.atr(closed15) ?: return@withContext "$pair WAITING ATR"
             val base = closed15[closed15.lastIndex - 1]
             val sweep = closed15.last()
-            val range = StrategyEngine.buildRange(listOf(base), atr) ?: return@withContext "$pair RANGE FILTERED"
-            val key = "$pair:${base.openTime}"
-            if (rangeKeys[pair] != key) {
-                rangeKeys[pair] = key
-                watches.remove(pair)
-            }
-            val sweepResult = StrategyEngine.detectM15Sweep(sweep, range, System.currentTimeMillis())
-            if (sweepResult.watch != null) {
-                val sweepKey = "$key:${sweep.openTime}"
-                val previouslyUsed = getSharedPreferences(PREFS, MODE_PRIVATE).getString("used_$pair", null) == sweepKey
-                if (watches[pair] == null && !previouslyUsed && usedRanges.none { it == sweepKey }) watches[pair] = sweepResult.watch
-            }
-            val watch = watches[pair]
-            if (watch != null) {
-                val midpointReached = if (watch.direction == Direction.SELL) price <= range.middle else price >= range.middle
-                if (midpointReached || System.currentTimeMillis() > watch.expiresAtMs) watches.remove(pair)
-            }
-            val activeWatch = watches[pair]
+            val newRange = StrategyEngine.buildRange(listOf(base), atr) ?: return@withContext "$pair RANGE FILTERED"
+
+            var activeWatch = watches[pair]
             if (activeWatch != null) {
-                val afterSweep = m1.filter { !it.isOpen && parseTime(it.openTime) >= parseTime(sweep.openTime) + 15 * 60_000L }
-                val entryCandle = afterSweep.lastOrNull()
+                val broken = sweep.close > activeWatch.range.top || sweep.close < activeWatch.range.bottom
+                val reachedMid = if (activeWatch.direction == Direction.SELL) price <= activeWatch.range.middle else price >= activeWatch.range.middle
+                if (broken || reachedMid || System.currentTimeMillis() > activeWatch.expiresAtMs) {
+                    watches.remove(pair)
+                    watchCloseTimes.remove(pair)
+                    watchKeys.remove(pair)
+                    activeWatch = null
+                }
+            }
+
+            if (activeWatch == null) {
+                val key = "$pair:${base.openTime}"
+                rangeKeys[pair] = key
+                val sweepResult = StrategyEngine.detectM15Sweep(sweep, newRange, System.currentTimeMillis())
+                if (sweepResult.watch != null) {
+                    val sweepKey = "$key:${sweep.openTime}"
+                    val previouslyUsed = getSharedPreferences(PREFS, MODE_PRIVATE).getString("used_$pair", null) == sweepKey
+                    if (!previouslyUsed && usedRanges.none { it == sweepKey }) {
+                        watches[pair] = sweepResult.watch
+                        watchCloseTimes[pair] = parseTime(sweep.openTime) + 15 * 60_000L
+                        watchKeys[pair] = sweepKey
+                        activeWatch = sweepResult.watch
+                    }
+                }
+            }
+
+            if (activeWatch != null) {
+                val startAt = watchCloseTimes[pair] ?: (parseTime(sweep.openTime) + 15 * 60_000L)
+                val entryCandle = m1.lastOrNull { !it.isOpen && parseTime(it.openTime) >= startAt }
                 if (entryCandle != null) {
-                    val wick = if (activeWatch.direction == Direction.SELL) entryCandle.high - range.top else range.bottom - entryCandle.low
-                    val closeInside = if (activeWatch.direction == Direction.SELL) range.top - entryCandle.close else entryCandle.close - range.bottom
+                    val r = activeWatch.range
+                    val wick = if (activeWatch.direction == Direction.SELL) entryCandle.high - r.top else r.bottom - entryCandle.low
+                    val closeInside = if (activeWatch.direction == Direction.SELL) r.top - entryCandle.close else entryCandle.close - r.bottom
                     val body = abs(entryCandle.close - entryCandle.open)
-                    val score = StrategyEngine.strengthScore(wick, atr, closeInside, body, range.size / atr)
-                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, activeWatch, System.currentTimeMillis(), score, minScore = minScore, signalAlreadyUsed = false)
+                    val score = StrategyEngine.strengthScore(wick, r.atr, closeInside, body, r.size / r.atr)
+                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, activeWatch, System.currentTimeMillis(), score, minScore = minScore)
                     if (result.signal != null) {
                         val signal = result.signal
-                        val unique = "$key:${sweep.openTime}"
+                        val unique = watchKeys[pair] ?: "$pair:${sweep.openTime}"
                         usedRanges.add(unique)
                         watches.remove(pair)
+                        watchCloseTimes.remove(pair)
+                        watchKeys.remove(pair)
                         val message = "${signal.pair} ${signal.direction} | Entry ${signal.entry} | SL ${signal.stopLoss} | TP1 ${signal.takeProfit1} | TP2 ${signal.takeProfit2} | Score ${signal.score}"
                         getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 2000, signalNotification(message))
                         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -118,12 +135,17 @@ class GameScanService : Service() {
                         prefs.edit().putString("last_$pair", message).putString("history", old.toString()).putString("used_$pair", unique).apply()
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
-                    if (result.watch == null) watches.remove(pair)
+                    if (result.watch == null) {
+                        watches.remove(pair)
+                        watchCloseTimes.remove(pair)
+                        watchKeys.remove(pair)
+                        activeWatch = null
+                    }
                 }
             }
-            val status = when {
-                activeWatch?.direction == Direction.SELL -> "SWEEP HIGH SELL WATCH"
-                activeWatch?.direction == Direction.BUY -> "SWEEP LOW BUY WATCH"
+            val status = when (activeWatch?.direction) {
+                Direction.SELL -> "SWEEP HIGH SELL WATCH"
+                Direction.BUY -> "SWEEP LOW BUY WATCH"
                 else -> "IN RANGE"
             }
             "$pair $status · ${"%.5f".format(price)}"
