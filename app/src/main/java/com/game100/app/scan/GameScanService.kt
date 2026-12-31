@@ -23,6 +23,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -38,6 +39,7 @@ class GameScanService : Service() {
     private val usedRanges = mutableSetOf<String>()
     private var refreshSeconds = 15L
     private var minScore = 60
+    private var sessionFilter = false
     private var enabledPairs = pairs.toSet()
     private var lastStatus = "Connecting to BiQuote"
 
@@ -58,6 +60,8 @@ class GameScanService : Service() {
         }
         refreshSeconds = (intent?.getIntExtra(EXTRA_REFRESH_SECONDS, prefs.getInt("refresh_seconds", 15)) ?: 15).coerceIn(10, 30).toLong()
         minScore = (intent?.getIntExtra(EXTRA_MIN_SCORE, prefs.getInt("min_score", 60)) ?: 60).coerceIn(40, 90)
+        sessionFilter = intent?.getBooleanExtra(EXTRA_SESSION_FILTER, prefs.getBoolean("session_filter", false))
+            ?: prefs.getBoolean("session_filter", false)
         enabledPairs = intent?.getStringArrayListExtra(EXTRA_ENABLED_PAIRS)?.toSet()?.intersect(pairs.toSet())
             ?: pairs.filter { prefs.getBoolean("enabled_$it", true) }.toSet()
         prefs.edit().putBoolean("scanner_running", true).putInt("refresh_seconds", refreshSeconds.toInt())
@@ -136,6 +140,7 @@ class GameScanService : Service() {
             val stamp = parseTime(quote.optString("timestamp"))
             if (!price.isFinite() || price <= 0.0 || stamp <= 0L || System.currentTimeMillis() - stamp > 5 * 60_000L) return@withContext "$pair DATA OFFLINE"
             val tradeStatus = trackActiveSignal(pair, price)
+            if (sessionFilter && !isLondonOrNewYorkSession()) return@withContext "$pair OUTSIDE SESSION"
             val m15 = candles(pair, "15m", 100)
             val m1 = candles(pair, "1m", 100)
             val closed15 = m15.filterNot { it.isOpen }
@@ -287,6 +292,16 @@ class GameScanService : Service() {
         return report
     }
 
+    private fun isLondonOrNewYorkSession(): Boolean {
+        val now = java.time.Instant.now()
+        val london = now.atZone(ZoneId.of("Europe/London")).toLocalTime()
+        val newYork = now.atZone(ZoneId.of("America/New_York")).toLocalTime()
+        val start = LocalTime.of(8, 0)
+        val end = LocalTime.of(17, 0)
+        return (!london.isBefore(start) && london.isBefore(end)) ||
+            (!newYork.isBefore(start) && newYork.isBefore(end))
+    }
+
     private fun candles(pair: String, interval: String, limit: Int): List<Candle> {
         val root = getJson("https://biquote.io/api/$pair/ohlc?interval=$interval&limit=$limit")
         val bars = root.optJSONArray("bars") ?: return emptyList()
@@ -334,6 +349,7 @@ class GameScanService : Service() {
         const val EXTRA_REFRESH_SECONDS = "refresh_seconds"
         const val EXTRA_MIN_SCORE = "min_score"
         const val EXTRA_ENABLED_PAIRS = "enabled_pairs"
+        const val EXTRA_SESSION_FILTER = "session_filter"
         private const val PREFS = "game100_signals"
         private const val CHANNEL_ID = "game100_scan"
         private const val SIGNAL_CHANNEL_ID = "game100_signals_channel"
