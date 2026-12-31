@@ -87,18 +87,24 @@ class GameScanService : Service() {
             val sweepResult = StrategyEngine.detectM15Sweep(sweep, range, System.currentTimeMillis())
             if (sweepResult.watch != null) {
                 val sweepKey = "$key:${sweep.openTime}"
-                if (watches[pair] == null && usedRanges.none { it == sweepKey }) watches[pair] = sweepResult.watch
+                val previouslyUsed = getSharedPreferences(PREFS, MODE_PRIVATE).getString("used_$pair", null) == sweepKey
+                if (watches[pair] == null && !previouslyUsed && usedRanges.none { it == sweepKey }) watches[pair] = sweepResult.watch
             }
             val watch = watches[pair]
             if (watch != null) {
+                val midpointReached = if (watch.direction == Direction.SELL) price <= range.middle else price >= range.middle
+                if (midpointReached || System.currentTimeMillis() > watch.expiresAtMs) watches.remove(pair)
+            }
+            val activeWatch = watches[pair]
+            if (activeWatch != null) {
                 val afterSweep = m1.filter { !it.isOpen && parseTime(it.openTime) >= parseTime(sweep.openTime) + 15 * 60_000L }
                 val entryCandle = afterSweep.lastOrNull()
                 if (entryCandle != null) {
-                    val wick = if (watch.direction == Direction.SELL) entryCandle.high - range.top else range.bottom - entryCandle.low
-                    val closeInside = if (watch.direction == Direction.SELL) range.top - entryCandle.close else entryCandle.close - range.bottom
+                    val wick = if (activeWatch.direction == Direction.SELL) entryCandle.high - range.top else range.bottom - entryCandle.low
+                    val closeInside = if (activeWatch.direction == Direction.SELL) range.top - entryCandle.close else entryCandle.close - range.bottom
                     val body = abs(entryCandle.close - entryCandle.open)
                     val score = StrategyEngine.strengthScore(wick, atr, closeInside, body, range.size / atr)
-                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, watch, System.currentTimeMillis(), score, minScore = minScore, signalAlreadyUsed = false)
+                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, activeWatch, System.currentTimeMillis(), score, minScore = minScore, signalAlreadyUsed = false)
                     if (result.signal != null) {
                         val signal = result.signal
                         val unique = "$key:${sweep.openTime}"
@@ -116,8 +122,8 @@ class GameScanService : Service() {
                 }
             }
             val status = when {
-                watch?.direction == Direction.SELL -> "SWEEP HIGH SELL WATCH"
-                watch?.direction == Direction.BUY -> "SWEEP LOW BUY WATCH"
+                activeWatch?.direction == Direction.SELL -> "SWEEP HIGH SELL WATCH"
+                activeWatch?.direction == Direction.BUY -> "SWEEP LOW BUY WATCH"
                 else -> "IN RANGE"
             }
             "$pair $status · ${"%.5f".format(price)}"
