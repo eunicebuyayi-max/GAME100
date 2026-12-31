@@ -45,7 +45,7 @@ class StrategyEngineTest {
     }
     @Test fun midpointReachedCancelsLateEntry() {
         val w = StrategyEngine.Watch(Direction.SELL, range, 102.0, 100000)
-        val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",96.0,101.0,95.5,95.8), w, 2000, 85)
+        val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",96.0,101.0,94.9,94.9), w, 2000, 85)
         assertNull(r.signal)
     }
     @Test fun expiredWatchDoesNotSignal() {
