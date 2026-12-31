@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
+import org.json.JSONArray
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +53,15 @@ private fun Game100App() {
     var enabled by remember { mutableStateOf(mapOf("XAUUSD" to true, "GBPUSD" to true, "EURUSD" to true)) }
     var reports by remember { mutableStateOf(mapOf("XAUUSD" to "WAITING", "GBPUSD" to "WAITING", "EURUSD" to "WAITING")) }
     var history by remember { mutableStateOf(listOf<String>()) }
+    LaunchedEffect(running) {
+        while (true) {
+            val prefs = context.getSharedPreferences("game100_signals", android.content.Context.MODE_PRIVATE)
+            reports = reports.mapValues { (pair, _) -> prefs.getString("status_$pair", "WAITING") ?: "WAITING" }
+            val saved = JSONArray(prefs.getString("history", "[]") ?: "[]")
+            history = (0 until saved.length()).mapNotNull { saved.optString(it).takeIf { value -> value.isNotBlank() } }.asReversed()
+            delay(if (running) 2000 else 5000)
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Black, surface = Color(0xFF121212), primary = Gold, onBackground = White, onSurface = White)) {
         Scaffold(containerColor = Black, bottomBar = {
@@ -72,6 +83,7 @@ private fun Game100App() {
                             if (running) {
                                 intent.putExtra(GameScanService.EXTRA_REFRESH_SECONDS, refresh)
                                 intent.putExtra(GameScanService.EXTRA_MIN_SCORE, minScore)
+                                intent.putStringArrayListExtra(GameScanService.EXTRA_ENABLED_PAIRS, ArrayList(enabled.filterValues { it }.keys))
                                 ContextCompat.startForegroundService(context, intent)
                             } else {
                                 intent.action = GameScanService.ACTION_STOP
