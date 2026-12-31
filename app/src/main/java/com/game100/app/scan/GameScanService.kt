@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import com.game100.app.MainActivity
 import com.game100.app.R
 import com.game100.app.market.*
+import com.game100.app.history.SignalDatabase
+import com.game100.app.history.SignalEntity
 import com.game100.app.strategy.StrategyEngine
 import kotlinx.coroutines.*
 import kotlinx.coroutines.currentCoroutineContext
@@ -129,6 +131,12 @@ class GameScanService : Service() {
                     val result = StrategyEngine.detectM1Entry(pair, entryCandle, activeWatch, System.currentTimeMillis(), score, minScore = minScore)
                     if (result.signal != null) {
                         val signal = result.signal
+                        SignalDatabase.get(this@GameScanService).signalDao().insert(
+                            SignalEntity(pair = signal.pair, direction = signal.direction.name, entry = signal.entry,
+                                stopLoss = signal.stopLoss, takeProfit1 = signal.takeProfit1, takeProfit2 = signal.takeProfit2,
+                                rangeTop = signal.range.top, rangeBottom = signal.range.bottom, rangeMiddle = signal.range.middle,
+                                sweepWick = signal.sweepWick, score = signal.score, createdAtEpochMs = signal.createdAtEpochMs)
+                        )
                         val unique = watchKeys[pair] ?: "$pair:${sweep.openTime}"
                         usedRanges.add(unique)
                         watches.remove(pair)
@@ -164,7 +172,7 @@ class GameScanService : Service() {
         } catch (_: Exception) { "$pair DATA OFFLINE" }
     }
 
-    private fun trackActiveSignal(pair: String, price: Double): String? {
+    private suspend fun trackActiveSignal(pair: String, price: Double): String? {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val active = org.json.JSONArray(prefs.getString("active_signals", "[]") ?: "[]")
         var changed = false
@@ -187,6 +195,7 @@ class GameScanService : Service() {
             } ?: continue
             item.put("status", next)
             if (next == "TP1 HIT") item.put("sl", entry)
+            SignalDatabase.get(this@GameScanService).signalDao().updateStatus(pair, item.optLong("createdAt"), next, if (next == "TP1 HIT") entry else sl)
             changed = true
             report = "$pair $next"
             val text = if (next == "TP1 HIT") "$pair TP1 HIT — MOVE SL TO ENTRY" else "$pair $next"
