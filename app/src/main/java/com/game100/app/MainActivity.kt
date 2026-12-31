@@ -58,6 +58,7 @@ private fun Game100App() {
     var running by remember { mutableStateOf(prefs.getBoolean("scanner_running", false)) }
     var refresh by remember { mutableIntStateOf(prefs.getInt("refresh_seconds", 15)) }
     var minScore by remember { mutableIntStateOf(prefs.getInt("min_score", 60)) }
+    var sessionFilter by remember { mutableStateOf(prefs.getBoolean("session_filter", false)) }
     var enabled by remember { mutableStateOf(mapOf(
         "XAUUSD" to prefs.getBoolean("enabled_XAUUSD", true),
         "GBPUSD" to prefs.getBoolean("enabled_GBPUSD", true),
@@ -77,8 +78,9 @@ private fun Game100App() {
         }
     }
 
-    LaunchedEffect(refresh, minScore, enabled) {
+    LaunchedEffect(refresh, minScore, enabled, sessionFilter) {
         prefs.edit().putInt("refresh_seconds", refresh).putInt("min_score", minScore)
+            .putBoolean("session_filter", sessionFilter)
             .putBoolean("enabled_XAUUSD", enabled["XAUUSD"] == true)
             .putBoolean("enabled_GBPUSD", enabled["GBPUSD"] == true)
             .putBoolean("enabled_EURUSD", enabled["EURUSD"] == true).apply()
@@ -86,6 +88,7 @@ private fun Game100App() {
             val update = Intent(context, GameScanService::class.java).apply {
                 putExtra(GameScanService.EXTRA_REFRESH_SECONDS, refresh)
                 putExtra(GameScanService.EXTRA_MIN_SCORE, minScore)
+                putExtra(GameScanService.EXTRA_SESSION_FILTER, sessionFilter)
                 putStringArrayListExtra(GameScanService.EXTRA_ENABLED_PAIRS, ArrayList(enabled.filterValues { it }.keys))
             }
             ContextCompat.startForegroundService(context, update)
@@ -116,6 +119,7 @@ private fun Game100App() {
                             if (running) {
                                 intent.putExtra(GameScanService.EXTRA_REFRESH_SECONDS, refresh)
                                 intent.putExtra(GameScanService.EXTRA_MIN_SCORE, minScore)
+                                intent.putExtra(GameScanService.EXTRA_SESSION_FILTER, sessionFilter)
                                 intent.putStringArrayListExtra(GameScanService.EXTRA_ENABLED_PAIRS, ArrayList(enabled.filterValues { it }.keys))
                                 ContextCompat.startForegroundService(context, intent)
                             } else {
@@ -189,6 +193,11 @@ private fun Game100App() {
                         Row { listOf(10, 15, 30).forEach { v -> FilterChip(selected = refresh == v, onClick = { refresh = v }, label = { Text("${v}s") }) } }
                         Text("Minimum signal score: $minScore", color = White)
                         Slider(value = minScore.toFloat(), onValueChange = { minScore = it.toInt() }, valueRange = 40f..90f, steps = 9)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("London + New York sessions only", color = White, modifier = Modifier.weight(1f))
+                            Switch(checked = sessionFilter, onCheckedChange = { sessionFilter = it })
+                        }
+                        Text("When enabled, new signals are limited to 08:00–17:00 local time in London or New York. Active TP/SL tracking continues outside sessions.", color = White, fontSize = 11.sp)
                         Text("Signal limit: 10 per Nairobi day · 15-minute cooldown per pair", color = White, fontSize = 12.sp)
                         Text("Settings are saved on this device and applied automatically while scanning.", color = White, fontSize = 11.sp)
                         Text("Trading is manual on MT5. GAME100 never places orders.", color = Gold, fontSize = 12.sp)
