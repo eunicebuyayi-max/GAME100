@@ -180,6 +180,7 @@ class GameScanService : Service() {
                 else -> null
             } ?: continue
             item.put("status", next)
+            if (next == "TP1 HIT") item.put("sl", entry)
             changed = true
             report = "$pair $next"
             val text = if (next == "TP1 HIT") "$pair TP1 HIT — MOVE SL TO ENTRY" else "$pair $next"
