@@ -19,6 +19,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
 import org.json.JSONArray
+import com.game100.app.history.SignalDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,8 +62,8 @@ private fun Game100App() {
         while (true) {
             val prefs = context.getSharedPreferences("game100_signals", android.content.Context.MODE_PRIVATE)
             reports = reports.mapValues { (pair, _) -> prefs.getString("status_$pair", "WAITING") ?: "WAITING" }
-            val saved = JSONArray(prefs.getString("history", "[]") ?: "[]")
-            history = (0 until saved.length()).mapNotNull { saved.optString(it).takeIf { value -> value.isNotBlank() } }.asReversed()
+            val records = withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().all() }
+            history = records.map { it.pair + " " + it.direction + " | Entry " + it.entry + " | SL " + it.stopLoss + " | TP1 " + it.takeProfit1 + " | TP2 " + it.takeProfit2 + " | " + it.status + " | Score " + it.score }
             delay(if (running) 2000 else 5000)
         }
     }
