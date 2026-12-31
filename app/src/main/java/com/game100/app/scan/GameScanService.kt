@@ -73,6 +73,7 @@ class GameScanService : Service() {
             val price = quote.optDouble("mid", Double.NaN)
             val stamp = parseTime(quote.optString("timestamp"))
             if (!price.isFinite() || price <= 0.0 || stamp <= 0L || System.currentTimeMillis() - stamp > 5 * 60_000L) return@withContext "$pair DATA OFFLINE"
+            val tradeStatus = trackActiveSignal(pair, price)
             val m15 = candles(pair, "15m", 100)
             val m1 = candles(pair, "1m", 100)
             val closed15 = m15.filterNot { it.isOpen }
@@ -132,7 +133,12 @@ class GameScanService : Service() {
                         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
                         val old = org.json.JSONArray(prefs.getString("history", "[]") ?: "[]")
                         old.put(message)
-                        prefs.edit().putString("last_$pair", message).putString("history", old.toString()).putString("used_$pair", unique).apply()
+                        val active = org.json.JSONArray(prefs.getString("active_signals", "[]") ?: "[]")
+                        active.put(org.json.JSONObject().put("pair", signal.pair).put("direction", signal.direction.name)
+                            .put("entry", signal.entry).put("sl", signal.stopLoss).put("tp1", signal.takeProfit1)
+                            .put("tp2", signal.takeProfit2).put("status", "ACTIVE").put("score", signal.score).put("createdAt", signal.createdAtEpochMs))
+                        prefs.edit().putString("last_$pair", message).putString("history", old.toString())
+                            .putString("active_signals", active.toString()).putString("used_$pair", unique).apply()
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
                     if (result.watch == null) {
@@ -148,8 +154,42 @@ class GameScanService : Service() {
                 Direction.BUY -> "SWEEP LOW BUY WATCH"
                 else -> "IN RANGE"
             }
-            "$pair $status · ${"%.5f".format(price)}"
+            "$pair $status · ${"%.5f".format(price)}" + (tradeStatus?.let { " · $it" } ?: "")
         } catch (_: Exception) { "$pair DATA OFFLINE" }
+    }
+
+    private fun trackActiveSignal(pair: String, price: Double): String? {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val active = org.json.JSONArray(prefs.getString("active_signals", "[]") ?: "[]")
+        var changed = false
+        var report: String? = null
+        for (i in 0 until active.length()) {
+            val item = active.optJSONObject(i) ?: continue
+            if (item.optString("pair") != pair) continue
+            val status = item.optString("status", "ACTIVE")
+            if (status != "ACTIVE" && status != "TP1 HIT") continue
+            val sell = item.optString("direction") == "SELL"
+            val sl = item.optDouble("sl")
+            val entry = item.optDouble("entry")
+            val tp1 = item.optDouble("tp1")
+            val tp2 = item.optDouble("tp2")
+            val next = when {
+                (sell && price >= sl) || (!sell && price <= sl) -> "SL HIT"
+                (sell && price <= tp2) || (!sell && price >= tp2) -> "TP2 HIT"
+                status == "ACTIVE" && ((sell && price <= tp1) || (!sell && price >= tp1)) -> "TP1 HIT"
+                else -> null
+            } ?: continue
+            item.put("status", next)
+            changed = true
+            report = "$pair $next"
+            val text = if (next == "TP1 HIT") "$pair TP1 HIT — MOVE SL TO ENTRY" else "$pair $next"
+            getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 3000, signalNotification(text))
+            val history = org.json.JSONArray(prefs.getString("history", "[]") ?: "[]")
+            history.put(text)
+            prefs.edit().putString("history", history.toString()).apply()
+        }
+        if (changed) prefs.edit().putString("active_signals", active.toString()).apply()
+        return report
     }
 
     private fun candles(pair: String, interval: String, limit: Int): List<Candle> {
