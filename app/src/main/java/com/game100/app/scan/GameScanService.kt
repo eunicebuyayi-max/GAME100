@@ -3,75 +3,169 @@ package com.game100.app.scan
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.game100.app.MainActivity
 import com.game100.app.R
+import com.game100.app.market.*
+import com.game100.app.strategy.StrategyEngine
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.time.Instant
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 class GameScanService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build()
+    private val client = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
     private val pairs = listOf("XAUUSD", "GBPUSD", "EURUSD")
-    @Volatile private var lastStatus = "Starting market checks"
+    private val watches = mutableMapOf<String, StrategyEngine.Watch>()
+    private val rangeKeys = mutableMapOf<String, String>()
+    private val usedRanges = mutableSetOf<String>()
+    private var refreshSeconds = 15L
+    private var minScore = 60
+    private var lastStatus = "Connecting to BiQuote"
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, notification("Connecting to market data"))
-        scope.launch {
-            while (isActive) {
-                val reports = pairs.map { pair -> async { checkPair(pair) } }.awaitAll()
-                lastStatus = reports.joinToString(" | ")
-                val manager = getSystemService(NotificationManager::class.java)
-                manager.notify(NOTIFICATION_ID, notification(lastStatus))
-                delay(15_000)
-            }
-        }
+        startForeground(NOTIFICATION_ID, notification("Connecting to BiQuote market data"))
     }
-    private fun checkPair(pair: String): String {
-        return try {
-            val url = "https://biquote.io/api/$pair/ohlc?interval=1m&limit=3"
-            val request = Request.Builder().url(url).header("Accept", "application/json").build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return "$pair DATA OFFLINE"
-                val body = response.body?.string() ?: return "$pair DATA OFFLINE"
-                val root = JSONObject(body)
-                val bars = root.optJSONArray("bars") ?: return "$pair DATA OFFLINE"
-                if (bars.length() == 0) return "$pair DATA OFFLINE"
-                val newest = bars.getJSONObject(0)
-                val close = newest.optDouble("close", Double.NaN)
-                if (!close.isFinite() || close <= 0.0) "$pair DATA OFFLINE" else "$pair feed OK"
-            }
-        } catch (_: Exception) { "$pair DATA OFFLINE" }
-    }
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "GAME100 scanner", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-    }
-    private fun notification(message: String): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("GAME100 RUNNING")
-            .setContentText(message.take(180))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setOngoing(true).setOnlyAlertOnce(true).build()
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP) {
+            scope.coroutineContext.cancelChildren()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        refreshSeconds = (intent?.getIntExtra(EXTRA_REFRESH_SECONDS, 15) ?: 15).coerceIn(10, 30).toLong()
+        minScore = (intent?.getIntExtra(EXTRA_MIN_SCORE, 60) ?: 60).coerceIn(40, 90)
+        if (scope.isActive && scanJob?.isActive != true) scanJob = scope.launch { scanLoop() }
         return START_STICKY
     }
+
+    private var scanJob: Job? = null
+    private suspend fun scanLoop() {
+        while (isActive) {
+            val results = pairs.map { pair -> async { scanPair(pair) } }.awaitAll()
+            lastStatus = results.joinToString(" · ")
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(lastStatus))
+            delay(refreshSeconds * 1000)
+        }
+    }
+
+    private suspend fun scanPair(pair: String): String = withContext(Dispatchers.IO) {
+        try {
+            val quote = getJson("https://biquote.io/api/$pair?allowStale=false")
+            val price = quote.optDouble("mid", Double.NaN)
+            val stamp = parseTime(quote.optString("timestamp"))
+            if (!price.isFinite() || price <= 0.0 || stamp <= 0L || System.currentTimeMillis() - stamp > 5 * 60_000L) return@withContext "$pair DATA OFFLINE"
+            val m15 = candles(pair, "15m", 100)
+            val m1 = candles(pair, "1m", 100)
+            val closed15 = m15.filterNot { it.isOpen }
+            if (closed15.size < 16) return@withContext "$pair WAITING RANGE"
+            val atr = StrategyEngine.atr(closed15.map { it.copy(isOpen = false) }) ?: return@withContext "$pair WAITING ATR"
+            val base = closed15[closed15.lastIndex - 1]
+            val sweep = closed15.last()
+            val range = StrategyEngine.buildRange(listOf(base), atr) ?: return@withContext "$pair RANGE FILTERED"
+            val key = "$pair:${base.openTime}"
+            if (rangeKeys[pair] != key) {
+                rangeKeys[pair] = key
+                watches.remove(pair)
+            }
+            val sweepResult = StrategyEngine.detectM15Sweep(sweep, range, System.currentTimeMillis())
+            if (sweepResult.watch != null) {
+                val sweepKey = "$key:${sweep.openTime}"
+                if (watches[pair] == null && usedRanges.none { it == sweepKey }) watches[pair] = sweepResult.watch
+            }
+            val watch = watches[pair]
+            if (watch != null) {
+                val afterSweep = m1.filter { !it.isOpen && parseTime(it.openTime) >= parseTime(sweep.openTime) + 15 * 60_000L }
+                val entryCandle = afterSweep.lastOrNull()
+                if (entryCandle != null) {
+                    val wick = if (watch.direction == Direction.SELL) entryCandle.high - range.top else range.bottom - entryCandle.low
+                    val closeInside = if (watch.direction == Direction.SELL) range.top - entryCandle.close else entryCandle.close - range.bottom
+                    val body = abs(entryCandle.close - entryCandle.open)
+                    val score = StrategyEngine.strengthScore(wick, atr, closeInside, body, range.size / atr)
+                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, watch, System.currentTimeMillis(), score, minScore = minScore, signalAlreadyUsed = false)
+                    if (result.signal != null) {
+                        val signal = result.signal
+                        val unique = "$key:${sweep.openTime}"
+                        usedRanges.add(unique)
+                        watches.remove(pair)
+                        val message = "${signal.pair} ${signal.direction} | Entry ${signal.entry} | SL ${signal.stopLoss} | TP1 ${signal.takeProfit1} | TP2 ${signal.takeProfit2} | Score ${signal.score}"
+                        getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 2000, signalNotification(message))
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("last_$pair", message).apply()
+                        return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
+                    }
+                    if (result.watch == null) watches.remove(pair)
+                }
+            }
+            val status = when {
+                watch?.direction == Direction.SELL -> "SWEEP HIGH SELL WATCH"
+                watch?.direction == Direction.BUY -> "SWEEP LOW BUY WATCH"
+                else -> "IN RANGE"
+            }
+            "$pair $status · ${"%.5f".format(price)}"
+        } catch (_: Exception) { "$pair DATA OFFLINE" }
+    }
+
+    private fun candles(pair: String, interval: String, limit: Int): List<Candle> {
+        val root = getJson("https://biquote.io/api/$pair/ohlc?interval=$interval&limit=$limit")
+        val bars = root.optJSONArray("bars") ?: return emptyList()
+        val list = mutableListOf<Candle>()
+        for (i in 0 until bars.length()) {
+            val b = bars.optJSONObject(i) ?: continue
+            val c = Candle(b.optString("openTime"), b.optDouble("open", Double.NaN), b.optDouble("high", Double.NaN),
+                b.optDouble("low", Double.NaN), b.optDouble("close", Double.NaN), b.optBoolean("isOpen", false))
+            if (c.open.isFinite() && c.high.isFinite() && c.low.isFinite() && c.close.isFinite() && c.high >= c.low) list.add(c)
+        }
+        return list.sortedBy { parseTime(it.openTime) }
+    }
+
+    private fun getJson(url: String): JSONObject {
+        val req = Request.Builder().url(url).header("Accept", "application/json").build()
+        client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            return JSONObject(response.body?.string() ?: throw IllegalStateException("Empty response"))
+        }
+    }
+    private fun parseTime(value: String): Long = try { Instant.parse(value).toEpochMilli() } catch (_: Exception) { 0L }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "GAME100 scanner", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(SIGNAL_CHANNEL_ID, "GAME100 signals", NotificationManager.IMPORTANCE_HIGH))
+        }
+    }
+    private fun notification(message: String): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("GAME100 RUNNING")
+        .setContentText(message.take(180)).setStyle(NotificationCompat.BigTextStyle().bigText(message))
+        .setOngoing(true).setOnlyAlertOnce(true).addAction(0, "STOP", PendingIntent.getService(this, 1, Intent(this, GameScanService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
+
+    private fun signalNotification(message: String): Notification = NotificationCompat.Builder(this, SIGNAL_CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.ic_menu_compass).setContentTitle("GAME100 SIGNAL")
+        .setContentText(message.take(180)).setStyle(NotificationCompat.BigTextStyle().bigText(message))
+        .setPriority(NotificationCompat.PRIORITY_MAX).setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build()
+
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
     companion object {
         const val ACTION_STOP = "com.game100.app.STOP"
+        const val EXTRA_REFRESH_SECONDS = "refresh_seconds"
+        const val EXTRA_MIN_SCORE = "min_score"
+        private const val PREFS = "game100_signals"
         private const val CHANNEL_ID = "game100_scan"
+        private const val SIGNAL_CHANNEL_ID = "game100_signals_channel"
         private const val NOTIFICATION_ID = 1001
     }
 }
