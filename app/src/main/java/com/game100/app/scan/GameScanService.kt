@@ -69,7 +69,13 @@ class GameScanService : Service() {
 
     private suspend fun scanPair(pair: String): String = withContext(Dispatchers.IO) {
         try {
-            val quote = getJson("https://biquote.io/api/$pair?allowStale=false")
+            val quote = try {
+                getJson("https://biquote.io/api/$pair?allowStale=false")
+            } catch (_: Exception) {
+                val last = getJson("https://biquote.io/api/$pair")
+                if (last.optString("marketState").equals("closed", true)) return@withContext "$pair MARKET CLOSED"
+                throw IllegalStateException("Live quote unavailable")
+            }
             val price = quote.optDouble("mid", Double.NaN)
             val stamp = parseTime(quote.optString("timestamp"))
             if (!price.isFinite() || price <= 0.0 || stamp <= 0L || System.currentTimeMillis() - stamp > 5 * 60_000L) return@withContext "$pair DATA OFFLINE"
