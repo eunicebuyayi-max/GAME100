@@ -1,14 +1,17 @@
 package com.game100.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.content.Intent
-import androidx.core.content.ContextCompat
-import android.content.Intent
-import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,7 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp\nimport androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.game100.app.scan.GameScanService
 
 private val Black = Color(0xFF000000)
 private val Gold = Color(0xFFFFD700)
@@ -26,53 +31,95 @@ private val Green = Color(0xFF00E676)
 private val Red = Color(0xFFFF1744)
 
 class MainActivity : ComponentActivity() {
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent { Game100App() }
     }
 }
 
 @Composable
 private fun Game100App() {
-    val context = LocalContext.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var tab by remember { mutableStateOf("GAME") }
     var running by remember { mutableStateOf(false) }
-    MaterialTheme(colorScheme = darkColorScheme(background = Black, surface = Color(0xFF101010), primary = Gold, onBackground = White, onSurface = White)) {
+    var refresh by remember { mutableIntStateOf(15) }
+    var minScore by remember { mutableIntStateOf(60) }
+    var enabled by remember { mutableStateOf(mapOf("XAUUSD" to true, "GBPUSD" to true, "EURUSD" to true)) }
+    var reports by remember { mutableStateOf(mapOf("XAUUSD" to "WAITING", "GBPUSD" to "WAITING", "EURUSD" to "WAITING")) }
+    var history by remember { mutableStateOf(listOf<String>()) }
+
+    MaterialTheme(colorScheme = darkColorScheme(background = Black, surface = Color(0xFF121212), primary = Gold, onBackground = White, onSurface = White)) {
         Scaffold(containerColor = Black, bottomBar = {
             NavigationBar(containerColor = Color(0xFF101010)) {
                 listOf("GAME", "HISTORY", "SETTINGS").forEach { item ->
-                    NavigationBarItem(selected = tab == item, onClick = { tab = item }, icon = {},
-                        label = { Text(item, color = if (tab == item) Gold else White) })
+                    NavigationBarItem(selected = tab == item, onClick = { tab = item }, icon = {}, label = { Text(item, color = if (tab == item) Gold else White) })
                 }
             }
         }) { padding ->
-            Column(Modifier.fillMaxSize().background(Black).padding(padding).padding(18.dp)) {
+            Column(Modifier.fillMaxSize().background(Black).padding(padding).padding(16.dp)) {
                 Text("GAME100", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
                 Text("SWEEP THE RANGE. TAKE THE TURN.", color = White, fontSize = 11.sp)
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
                 when (tab) {
                     "GAME" -> {
-                        Button(onClick = {\n                                running = !running\n                                val intent = Intent(LocalContext.current, com.game100.app.scan.GameScanService::class.java)\n                                if (running) ContextCompat.startForegroundService(LocalContext.current, intent)\n                                else LocalContext.current.stopService(intent)\n                            }, modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (running) Red else Gold),
-                            shape = RoundedCornerShape(12.dp)) {
+                        Button(onClick = {
+                            running = !running
+                            val intent = Intent(context, GameScanService::class.java)
+                            if (running) {
+                                intent.putExtra(GameScanService.EXTRA_REFRESH_SECONDS, refresh)
+                                intent.putExtra(GameScanService.EXTRA_MIN_SCORE, minScore)
+                                ContextCompat.startForegroundService(context, intent)
+                            } else {
+                                intent.action = GameScanService.ACTION_STOP
+                                context.startService(intent)
+                            }
+                        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = if (running) Red else Gold), shape = RoundedCornerShape(12.dp)) {
                             Text(if (running) "STOP GAME100" else "START GAME100", color = Black, fontWeight = FontWeight.Bold)
                         }
-                        Spacer(Modifier.height(16.dp))
-                        Text(if (running) "SCANNER SERVICE STARTED · DATA CHECK ONLY" else "SCANNER STOPPED", color = if (running) Green else Gold)
-                        Spacer(Modifier.height(14.dp))
-                        listOf("XAUUSD", "GBPUSD", "EURUSD").forEach { pair ->
-                            Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF151515))) {
-                                Column(Modifier.padding(15.dp)) {
-                                    Text(pair, color = Gold, fontWeight = FontWeight.Bold)
-                                    Text("DATA OFFLINE · Strategy integration pending", color = White, fontSize = 12.sp)
+                        Spacer(Modifier.height(12.dp))
+                        Text(if (running) "SCANNER RUNNING · SIGNALS ONLY" else "SCANNER STOPPED", color = if (running) Green else Gold)
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(listOf("XAUUSD", "GBPUSD", "EURUSD")) { pair ->
+                                Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF151515))) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(pair, color = Gold, fontWeight = FontWeight.Bold)
+                                            Spacer(Modifier.weight(1f))
+                                            Text(if (enabled[pair] == true) "ON" else "OFF", color = if (enabled[pair] == true) Green else Red)
+                                        }
+                                        Text(reports[pair] ?: "WAITING", color = White, fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
                     }
-                    "HISTORY" -> Text("No saved signals yet.", color = White)
-                    else -> Text("Pair switches · Refresh 15s · Minimum score 60 · Session filters", color = White)
+                    "HISTORY" -> {
+                        Text("SIGNAL HISTORY", color = Gold, fontWeight = FontWeight.Bold)
+                        if (history.isEmpty()) Text("No signals recorded in this app session.", color = White)
+                        history.forEach { Text(it, color = White, modifier = Modifier.padding(vertical = 5.dp)) }
+                    }
+                    else -> {
+                        Text("PAIR MONITORING", color = Gold, fontWeight = FontWeight.Bold)
+                        listOf("XAUUSD", "GBPUSD", "EURUSD").forEach { pair ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(pair, color = White, modifier = Modifier.weight(1f))
+                                Switch(checked = enabled[pair] == true, onCheckedChange = { enabled = enabled + (pair to it) })
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("Refresh interval: ${refresh}s", color = White)
+                        Row { listOf(10, 15, 30).forEach { v -> FilterChip(selected = refresh == v, onClick = { refresh = v }, label = { Text("${v}s") }) } }
+                        Text("Minimum signal score: $minScore", color = White)
+                        Slider(value = minScore.toFloat(), onValueChange = { minScore = it.toInt() }, valueRange = 40f..90f, steps = 9)
+                        Text("London / New York session filter: OFF", color = White)
+                        Text("Trading is manual on MT5. GAME100 never places orders.", color = Gold, fontSize = 12.sp)
+                    }
                 }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(8.dp))
                 Text("SIGNALS ONLY · MANUAL MT5 · NO PROFIT GUARANTEE", color = Gold, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
