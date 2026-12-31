@@ -121,7 +121,19 @@ private fun Game100App() {
                         }
                     }
                     "HISTORY" -> {
-                        Text("SIGNAL HISTORY", color = Gold, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("SIGNAL HISTORY", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                val csv = buildString {
+                                    append("Pair,Direction,Entry,StopLoss,TP1,TP2,Score,Status,CreatedAt\n")
+                                    signalRecords.forEach { r ->
+                                        append(r.pair + "," + r.direction + "," + r.entry + "," + r.stopLoss + "," + r.takeProfit1 + "," + r.takeProfit2 + "," + r.score + "," + r.status + "," + r.createdAtEpochMs + "\n")
+                                    }
+                                }
+                                val share = Intent(Intent.ACTION_SEND).apply { type = "text/csv"; putExtra(Intent.EXTRA_TEXT, csv) }
+                                context.startActivity(Intent.createChooser(share, "Share GAME100 history"))
+                            }) { Text("EXPORT CSV", color = Gold) }
+                        }
                         if (signalRecords.isEmpty()) Text("No saved signals yet.", color = White)
                         LazyColumn(Modifier.weight(1f)) {
                             items(signalRecords, key = { it.id }) { record ->
