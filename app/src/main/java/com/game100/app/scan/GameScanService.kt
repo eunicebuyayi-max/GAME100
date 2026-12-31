@@ -128,7 +128,9 @@ class GameScanService : Service() {
                     val closeInside = if (activeWatch.direction == Direction.SELL) r.top - entryCandle.close else entryCandle.close - r.bottom
                     val body = abs(entryCandle.close - entryCandle.open)
                     val score = StrategyEngine.strengthScore(wick, r.atr, closeInside, body, r.size / r.atr)
-                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, activeWatch, System.currentTimeMillis(), score, minScore = minScore)
+                    val refinedWatch = activeWatch.copy(sweepExtreme = if (activeWatch.direction == Direction.SELL)
+                        maxOf(activeWatch.sweepExtreme, entryCandle.high) else minOf(activeWatch.sweepExtreme, entryCandle.low))
+                    val result = StrategyEngine.detectM1Entry(pair, entryCandle, refinedWatch, System.currentTimeMillis(), score, minScore = minScore)
                     if (result.signal != null) {
                         val signal = result.signal
                         SignalDatabase.get(this@GameScanService).signalDao().insert(
