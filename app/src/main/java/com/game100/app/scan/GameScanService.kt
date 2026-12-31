@@ -22,6 +22,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -105,6 +107,12 @@ class GameScanService : Service() {
             }
 
             if (activeWatch == null) {
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val now = System.currentTimeMillis()
+                val lastSignal = prefs.getLong("last_signal_$pair", 0L)
+                if (now - lastSignal < 15 * 60_000L) return@withContext "$pair 15-MIN COOLDOWN"
+                val day = LocalDate.now(ZoneId.of("Africa/Nairobi")).toString()
+                if (prefs.getInt("count_${pair}_$day", 0) >= 10) return@withContext "$pair DAILY LIMIT"
                 val key = "$pair:${base.openTime}"
                 rangeKeys[pair] = key
                 val sweepResult = StrategyEngine.detectM15Sweep(sweep, newRange, System.currentTimeMillis())
@@ -154,8 +162,11 @@ class GameScanService : Service() {
                         active.put(org.json.JSONObject().put("pair", signal.pair).put("direction", signal.direction.name)
                             .put("entry", signal.entry).put("sl", signal.stopLoss).put("tp1", signal.takeProfit1)
                             .put("tp2", signal.takeProfit2).put("status", "ACTIVE").put("score", signal.score).put("createdAt", signal.createdAtEpochMs))
+                        val day = LocalDate.now(ZoneId.of("Africa/Nairobi")).toString()
+                        val countKey = "count_${pair}_$day"
                         prefs.edit().putString("last_$pair", message).putString("history", old.toString())
-                            .putString("active_signals", active.toString()).putString("used_$pair", unique).apply()
+                            .putString("active_signals", active.toString()).putString("used_$pair", unique)
+                            .putLong("last_signal_$pair", System.currentTimeMillis()).putInt(countKey, prefs.getInt(countKey, 0) + 1).apply()
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
                     if (result.watch == null) {
