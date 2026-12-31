@@ -190,7 +190,7 @@ private fun Game100App() {
                         Text("Minimum signal score: $minScore", color = White)
                         Slider(value = minScore.toFloat(), onValueChange = { minScore = it.toInt() }, valueRange = 40f..90f, steps = 9)
                         Text("Signal limit: 10 per Nairobi day · 15-minute cooldown per pair", color = White, fontSize = 12.sp)
-                        Text("Settings are saved on this device. Restart the scanner to apply changed pairs and refresh rate.", color = White, fontSize = 11.sp)
+                        Text("Settings are saved on this device and applied automatically while scanning.", color = White, fontSize = 11.sp)
                         Text("Trading is manual on MT5. GAME100 never places orders.", color = Gold, fontSize = 12.sp)
                     }
                 }
