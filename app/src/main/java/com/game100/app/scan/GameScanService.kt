@@ -150,6 +150,7 @@ class GameScanService : Service() {
                 val broken = sweep.close > activeWatch.range.top || sweep.close < activeWatch.range.bottom
                 val reachedMid = if (activeWatch.direction == Direction.SELL) price <= activeWatch.range.middle else price >= activeWatch.range.middle
                 if (broken || reachedMid || System.currentTimeMillis() > activeWatch.expiresAtMs) {
+                    watchKeys[pair]?.let { getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("cancelled_$pair", it).apply() }
                     watches.remove(pair)
                     watchCloseTimes.remove(pair)
                     watchKeys.remove(pair)
@@ -170,8 +171,10 @@ class GameScanService : Service() {
                 val sweepResult = StrategyEngine.detectM15Sweep(sweep, newRange, System.currentTimeMillis())
                 if (sweepResult.watch != null) {
                     val sweepKey = "$key:${sweep.openTime}"
-                    val previouslyUsed = getSharedPreferences(PREFS, MODE_PRIVATE).getString("used_$pair", null) == sweepKey
-                    if (!previouslyUsed && usedRanges.none { it == sweepKey }) {
+                    val pairPrefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    val previouslyUsed = pairPrefs.getString("used_$pair", null) == sweepKey
+                    val previouslyCancelled = pairPrefs.getString("cancelled_$pair", null) == sweepKey
+                    if (!previouslyUsed && !previouslyCancelled && usedRanges.none { it == sweepKey }) {
                         watches[pair] = sweepResult.watch
                         watchCloseTimes[pair] = parseTime(sweep.openTime) + 15 * 60_000L
                         watchKeys[pair] = sweepKey
@@ -224,6 +227,7 @@ class GameScanService : Service() {
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
                     if (result.watch == null) {
+                        watchKeys[pair]?.let { getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("cancelled_$pair", it).apply() }
                         watches.remove(pair)
                         watchCloseTimes.remove(pair)
                         watchKeys.remove(pair)
