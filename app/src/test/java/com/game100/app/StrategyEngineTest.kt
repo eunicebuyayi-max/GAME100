@@ -27,6 +27,27 @@ class StrategyEngineTest {
         val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",99.0,101.0,97.0,98.0), w, 2000, 85)
         assertEquals(Direction.SELL, r.signal?.direction)
     }
+    @Test fun m15LowSweepCreatesBuyWatch() {
+        val r = StrategyEngine.detectM15Sweep(Candle("t",91.0,92.0,88.0,91.0), range, 1000)
+        assertEquals(PairStatus.SWEEP_LOW_BUY_WATCH, r.status)
+        assertEquals(Direction.BUY, r.watch?.direction)
+    }
+    @Test fun m1LowSweepCloseInsideCreatesBuy() {
+        val w = StrategyEngine.Watch(Direction.BUY, range, 88.0, 100000)
+        val r = StrategyEngine.detectM1Entry("GBPUSD", Candle("t",91.0,93.0,89.0,92.0), w, 2000, 85)
+        assertEquals(Direction.BUY, r.signal?.direction)
+    }
+    @Test fun m1CloseOutsideCancelsWatch() {
+        val w = StrategyEngine.Watch(Direction.SELL, range, 102.0, 100000)
+        val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",99.0,101.0,98.0,101.0), w, 2000, 85)
+        assertEquals(PairStatus.RANGE_BROKEN, r.status)
+        assertNull(r.signal)
+    }
+    @Test fun midpointReachedCancelsLateEntry() {
+        val w = StrategyEngine.Watch(Direction.SELL, range, 102.0, 100000)
+        val r = StrategyEngine.detectM1Entry("XAUUSD", Candle("t",96.0,101.0,95.5,95.8), w, 2000, 85)
+        assertNull(r.signal)
+    }
     @Test fun expiredWatchDoesNotSignal() {
         val w = StrategyEngine.Watch(Direction.BUY, range, 88.0, 1000)
         val r = StrategyEngine.detectM1Entry("EURUSD", Candle("t",92.0,93.0,88.0,92.0), w, 2000, 90)
