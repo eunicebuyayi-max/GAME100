@@ -3,6 +3,8 @@ package com.game100.app
 import android.os.Bundle
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun Game100App() {
+    val context = LocalContext.current
     var tab by remember { mutableStateOf("GAME") }
     var running by remember { mutableStateOf(false) }
     MaterialTheme(colorScheme = darkColorScheme(background = Black, surface = Color(0xFF101010), primary = Gold, onBackground = White, onSurface = White)) {
@@ -55,13 +58,13 @@ private fun Game100App() {
                             Text(if (running) "STOP GAME100" else "START GAME100", color = Black, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(16.dp))
-                        Text(if (running) "SCANNER REQUESTED — LIVE ENGINE NOT YET CONNECTED" else "SCANNER STOPPED", color = if (running) Green else Gold)
+                        Text(if (running) "SCANNER SERVICE STARTED · DATA CHECK ONLY" else "SCANNER STOPPED", color = if (running) Green else Gold)
                         Spacer(Modifier.height(14.dp))
                         listOf("XAUUSD", "GBPUSD", "EURUSD").forEach { pair ->
                             Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF151515))) {
                                 Column(Modifier.padding(15.dp)) {
                                     Text(pair, color = Gold, fontWeight = FontWeight.Bold)
-                                    Text("DATA OFFLINE · Awaiting verified market feed", color = White, fontSize = 12.sp)
+                                    Text("DATA OFFLINE · Strategy integration pending", color = White, fontSize = 12.sp)
                                 }
                             }
                         }
