@@ -131,6 +131,12 @@ private fun Game100App() {
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(if (running) "SCANNER RUNNING · SIGNALS ONLY" else "SCANNER STOPPED", color = if (running) Green else Gold)
+                        val today = signalRecords.filter {
+                            java.time.Instant.ofEpochMilli(it.createdAtEpochMs).atZone(java.time.ZoneId.of("Africa/Nairobi")).toLocalDate() ==
+                                java.time.LocalDate.now(java.time.ZoneId.of("Africa/Nairobi"))
+                        }
+                        Text("TODAY · ${today.size} SIGNALS · ${today.count { it.status == "WIN" }} WINS · ${today.count { it.status == "LOSS" }} LOSSES",
+                            color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         LazyColumn(Modifier.weight(1f)) {
                             items(listOf("XAUUSD", "GBPUSD", "EURUSD")) { pair ->
                                 Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF151515))) {
