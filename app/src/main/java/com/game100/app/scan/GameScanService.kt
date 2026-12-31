@@ -112,7 +112,7 @@ class GameScanService : Service() {
                 val lastSignal = prefs.getLong("last_signal_$pair", 0L)
                 if (now - lastSignal < 15 * 60_000L) return@withContext "$pair 15-MIN COOLDOWN"
                 val day = LocalDate.now(ZoneId.of("Africa/Nairobi")).toString()
-                if (prefs.getInt("count_${pair}_$day", 0) >= 10) return@withContext "$pair DAILY LIMIT"
+                if (prefs.getInt("count_$day", 0) >= 10) return@withContext "$pair DAILY LIMIT"
                 val key = "$pair:${base.openTime}"
                 rangeKeys[pair] = key
                 val sweepResult = StrategyEngine.detectM15Sweep(sweep, newRange, System.currentTimeMillis())
@@ -163,7 +163,7 @@ class GameScanService : Service() {
                             .put("entry", signal.entry).put("sl", signal.stopLoss).put("tp1", signal.takeProfit1)
                             .put("tp2", signal.takeProfit2).put("status", "ACTIVE").put("score", signal.score).put("createdAt", signal.createdAtEpochMs))
                         val day = LocalDate.now(ZoneId.of("Africa/Nairobi")).toString()
-                        val countKey = "count_${pair}_$day"
+                        val countKey = "count_$day"
                         prefs.edit().putString("last_$pair", message).putString("history", old.toString())
                             .putString("active_signals", active.toString()).putString("used_$pair", unique)
                             .putLong("last_signal_$pair", System.currentTimeMillis()).putInt(countKey, prefs.getInt(countKey, 0) + 1).apply()
