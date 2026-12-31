@@ -59,7 +59,7 @@ class GameScanService : Service() {
     private var scanJob: Job? = null
     private suspend fun scanLoop() {
         while (currentCoroutineContext().isActive) {
-            val results = pairs.map { pair -> async { if (pair in enabledPairs) scanPair(pair) else "$pair DISABLED" } }.awaitAll()
+            val results = coroutineScope { pairs.map { pair -> async(Dispatchers.IO) { if (pair in enabledPairs) scanPair(pair) else "$pair DISABLED" } }.awaitAll() }
             results.forEach { report -> val pair = pairs.firstOrNull { report.startsWith(it) } ?: return@forEach; getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("status_$pair", report).apply() }
             lastStatus = results.joinToString(" · ")
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(lastStatus))
