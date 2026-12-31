@@ -14,6 +14,7 @@ import com.game100.app.R
 import com.game100.app.market.*
 import com.game100.app.strategy.StrategyEngine
 import kotlinx.coroutines.*
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -30,6 +31,7 @@ class GameScanService : Service() {
     private val usedRanges = mutableSetOf<String>()
     private var refreshSeconds = 15L
     private var minScore = 60
+    private var enabledPairs = pairs.toSet()
     private var lastStatus = "Connecting to BiQuote"
 
     override fun onCreate() {
@@ -47,14 +49,16 @@ class GameScanService : Service() {
         }
         refreshSeconds = (intent?.getIntExtra(EXTRA_REFRESH_SECONDS, 15) ?: 15).coerceIn(10, 30).toLong()
         minScore = (intent?.getIntExtra(EXTRA_MIN_SCORE, 60) ?: 60).coerceIn(40, 90)
+        enabledPairs = intent?.getStringArrayListExtra(EXTRA_ENABLED_PAIRS)?.toSet()?.intersect(pairs.toSet()) ?: pairs.toSet()
         if (scope.isActive && scanJob?.isActive != true) scanJob = scope.launch { scanLoop() }
         return START_STICKY
     }
 
     private var scanJob: Job? = null
     private suspend fun scanLoop() {
-        while (isActive) {
-            val results = pairs.map { pair -> async { scanPair(pair) } }.awaitAll()
+        while (currentCoroutineContext().isActive) {
+            val results = pairs.map { pair -> async { if (pair in enabledPairs) scanPair(pair) else "$pair DISABLED" } }.awaitAll()
+            results.forEach { report -> val pair = pairs.firstOrNull { report.startsWith(it) } ?: return@forEach; getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("status_$pair", report).apply() }
             lastStatus = results.joinToString(" · ")
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(lastStatus))
             delay(refreshSeconds * 1000)
@@ -102,7 +106,10 @@ class GameScanService : Service() {
                         watches.remove(pair)
                         val message = "${signal.pair} ${signal.direction} | Entry ${signal.entry} | SL ${signal.stopLoss} | TP1 ${signal.takeProfit1} | TP2 ${signal.takeProfit2} | Score ${signal.score}"
                         getSystemService(NotificationManager::class.java).notify((pair.hashCode() and 0x7fffffff) % 100000 + 2000, signalNotification(message))
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("last_$pair", message).apply()
+                        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                        val old = org.json.JSONArray(prefs.getString("history", "[]") ?: "[]")
+                        old.put(message)
+                        prefs.edit().putString("last_$pair", message).putString("history", old.toString()).putString("used_$pair", unique).apply()
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
                     if (result.watch == null) watches.remove(pair)
@@ -163,6 +170,7 @@ class GameScanService : Service() {
         const val ACTION_STOP = "com.game100.app.STOP"
         const val EXTRA_REFRESH_SECONDS = "refresh_seconds"
         const val EXTRA_MIN_SCORE = "min_score"
+        const val EXTRA_ENABLED_PAIRS = "enabled_pairs"
         private const val PREFS = "game100_signals"
         private const val CHANNEL_ID = "game100_scan"
         private const val SIGNAL_CHANNEL_ID = "game100_signals_channel"
