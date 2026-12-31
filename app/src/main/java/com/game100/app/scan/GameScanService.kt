@@ -32,15 +32,16 @@ class GameScanService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
     private val pairs = listOf("XAUUSD", "GBPUSD", "EURUSD")
-    private val watches = mutableMapOf<String, StrategyEngine.Watch>()
-    private val rangeKeys = mutableMapOf<String, String>()
-    private val watchCloseTimes = mutableMapOf<String, Long>()
-    private val watchKeys = mutableMapOf<String, String>()
-    private val usedRanges = mutableSetOf<String>()
-    private var refreshSeconds = 15L
-    private var minScore = 60
-    private var sessionFilter = false
-    private var enabledPairs = pairs.toSet()
+    private val watches = java.util.concurrent.ConcurrentHashMap<String, StrategyEngine.Watch>()
+    private val rangeKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val watchCloseTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val watchKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val usedRanges = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val signalLimitLock = Any()
+    @Volatile private var refreshSeconds = 15L
+    @Volatile private var minScore = 60
+    @Volatile private var sessionFilter = false
+    @Volatile private var enabledPairs = pairs.toSet()
     private var lastStatus = "Connecting to BiQuote"
 
     override fun onCreate() {
@@ -232,9 +233,24 @@ class GameScanService : Service() {
                             .put("tp2", signal.takeProfit2).put("status", "ACTIVE").put("score", signal.score).put("createdAt", signal.createdAtEpochMs))
                         val day = LocalDate.now(ZoneId.of("Africa/Nairobi")).toString()
                         val countKey = "count_$day"
+                        val dailySlotReserved = synchronized(signalLimitLock) {
+                            val count = prefs.getInt(countKey, 0)
+                            if (count >= 10) false else {
+                                prefs.edit().putInt(countKey, count + 1).apply()
+                                true
+                            }
+                        }
+                        if (!dailySlotReserved) {
+                            SignalDatabase.get(this@GameScanService).signalDao().delete(
+                                SignalDatabase.get(this@GameScanService).signalDao().all().firstOrNull {
+                                    it.pair == pair && it.createdAtEpochMs == signal.createdAtEpochMs
+                                }?.id ?: -1L
+                            )
+                            return@withContext "$pair DAILY LIMIT"
+                        }
                         prefs.edit().putString("last_$pair", message).putString("history", old.toString())
                             .putString("active_signals", active.toString()).putString("used_$pair", unique)
-                            .putLong("last_signal_$pair", System.currentTimeMillis()).putInt(countKey, prefs.getInt(countKey, 0) + 1).apply()
+                            .putLong("last_signal_$pair", System.currentTimeMillis()).apply()
                         return@withContext "$pair SIGNAL ${signal.direction} score ${signal.score}"
                     }
                     if (result.watch == null) {
