@@ -8,6 +8,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -72,8 +74,11 @@ private fun Game100App() {
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().background(Black).padding(padding).padding(16.dp)) {
-                Text("GAME100", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
-                Text("SWEEP THE RANGE. TAKE THE TURN.", color = White, fontSize = 11.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.game100_icon), contentDescription = "GAME100 logo", modifier = Modifier.size(58.dp))
+                    Column { Text("GAME100", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                        Text("SWEEP THE RANGE. TAKE THE TURN.", color = White, fontSize = 11.sp) }
+                }
                 Spacer(Modifier.height(18.dp))
                 when (tab) {
                     "GAME" -> {
