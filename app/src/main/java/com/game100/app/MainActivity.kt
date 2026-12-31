@@ -22,6 +22,8 @@ import org.json.JSONArray
 import com.game100.app.history.SignalDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import com.game100.app.history.SignalEntity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,13 +59,14 @@ private fun Game100App() {
     var minScore by remember { mutableIntStateOf(60) }
     var enabled by remember { mutableStateOf(mapOf("XAUUSD" to true, "GBPUSD" to true, "EURUSD" to true)) }
     var reports by remember { mutableStateOf(mapOf("XAUUSD" to "WAITING", "GBPUSD" to "WAITING", "EURUSD" to "WAITING")) }
-    var history by remember { mutableStateOf(listOf<String>()) }
+    var signalRecords by remember { mutableStateOf(emptyList<SignalEntity>()) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(running) {
         while (true) {
             val prefs = context.getSharedPreferences("game100_signals", android.content.Context.MODE_PRIVATE)
             reports = reports.mapValues { (pair, _) -> prefs.getString("status_$pair", "WAITING") ?: "WAITING" }
             val records = withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().all() }
-            history = records.map { it.pair + " " + it.direction + " | Entry " + it.entry + " | SL " + it.stopLoss + " | TP1 " + it.takeProfit1 + " | TP2 " + it.takeProfit2 + " | " + it.status + " | Score " + it.score }
+            signalRecords = records
             delay(if (running) 2000 else 5000)
         }
     }
@@ -119,8 +122,24 @@ private fun Game100App() {
                     }
                     "HISTORY" -> {
                         Text("SIGNAL HISTORY", color = Gold, fontWeight = FontWeight.Bold)
-                        if (history.isEmpty()) Text("No signals recorded in this app session.", color = White)
-                        history.forEach { Text(it, color = White, modifier = Modifier.padding(vertical = 5.dp)) }
+                        if (signalRecords.isEmpty()) Text("No saved signals yet.", color = White)
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(signalRecords, key = { it.id }) { record ->
+                                Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF151515))) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(record.pair + " " + record.direction + " · " + record.status, color = Gold, fontWeight = FontWeight.Bold)
+                                        Text("Entry " + record.entry + " | SL " + record.stopLoss, color = White, fontSize = 12.sp)
+                                        Text("TP1 " + record.takeProfit1 + " | TP2 " + record.takeProfit2 + " | Score " + record.score, color = White, fontSize = 12.sp)
+                                        Row {
+                                            listOf("WIN", "LOSS", "SKIP").forEach { result ->
+                                                TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().setResult(record.id, result) } } }) { Text(result, color = Gold) }
+                                            }
+                                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().delete(record.id) } } }) { Text("DELETE", color = Red) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     else -> {
                         Text("PAIR MONITORING", color = Gold, fontWeight = FontWeight.Bold)
