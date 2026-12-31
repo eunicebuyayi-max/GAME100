@@ -132,7 +132,7 @@ private fun Game100App() {
                                         Text("TP1 " + record.takeProfit1 + " | TP2 " + record.takeProfit2 + " | Score " + record.score, color = White, fontSize = 12.sp)
                                         Row {
                                             listOf("WIN", "LOSS", "SKIP").forEach { result ->
-                                                TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().setResult(record.id, result) } } }) { Text(result, color = Gold) }
+                                                TextButton(enabled = record.status == "TP2 HIT" || record.status == "SL HIT", onClick = { scope.launch { withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().setResult(record.id, result) } } }) { Text(result, color = Gold) }
                                             }
                                             TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { SignalDatabase.get(context).signalDao().delete(record.id) } } }) { Text("DELETE", color = Red) }
                                         }
