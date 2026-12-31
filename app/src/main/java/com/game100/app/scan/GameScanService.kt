@@ -139,7 +139,9 @@ class GameScanService : Service() {
             }
             val price = quote.optDouble("mid", Double.NaN)
             val stamp = parseTime(quote.optString("timestamp"))
-            if (!price.isFinite() || price <= 0.0 || stamp <= 0L || System.currentTimeMillis() - stamp > 5 * 60_000L) return@withContext "$pair DATA OFFLINE"
+            if (!price.isFinite() || price <= 0.0 || stamp <= 0L ||
+                stamp > System.currentTimeMillis() + 60_000L ||
+                System.currentTimeMillis() - stamp > 5 * 60_000L) return@withContext "$pair DATA OFFLINE"
             val tradeStatus = trackActiveSignal(pair, price)
             if (sessionFilter && !isLondonOrNewYorkSession()) return@withContext "$pair OUTSIDE SESSION"
             val m15 = candles(pair, "15m", 100)
@@ -149,6 +151,8 @@ class GameScanService : Service() {
             val nowMs = System.currentTimeMillis()
             if (closed1.isEmpty() || closed15.isEmpty() ||
                 parseTime(closed1.last().openTime) <= 0L || parseTime(closed15.last().openTime) <= 0L ||
+                parseTime(closed1.last().openTime) > nowMs + 60_000L ||
+                parseTime(closed15.last().openTime) > nowMs + 60_000L ||
                 nowMs - parseTime(closed1.last().openTime) > 3 * 60_000L ||
                 nowMs - parseTime(closed15.last().openTime) > 30 * 60_000L) return@withContext "$pair CANDLES STALE"
             if (closed15.size < 16) return@withContext "$pair WAITING RANGE"
