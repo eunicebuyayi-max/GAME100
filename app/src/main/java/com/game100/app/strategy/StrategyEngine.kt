@@ -52,7 +52,9 @@ object StrategyEngine {
             Direction.SELL -> candle.high > watch.range.top && candle.close < watch.range.top
             Direction.BUY -> candle.low < watch.range.bottom && candle.close > watch.range.bottom
         }
-        if (!rejected || score < minScore) return Evaluation(watch, null, PairStatus.SWEEP_HIGH_SELL_WATCH, "No qualifying M1 close or score")
+        if (!rejected || score < minScore) return Evaluation(watch, null,
+            if (watch.direction == Direction.SELL) PairStatus.SWEEP_HIGH_SELL_WATCH else PairStatus.SWEEP_LOW_BUY_WATCH,
+            "No qualifying M1 close or score")
         val entry = candle.close
         val buffer = watch.range.atr * bufferAtr
         val sl = if (watch.direction == Direction.SELL) watch.sweepExtreme + buffer else watch.sweepExtreme - buffer
